@@ -6,7 +6,7 @@ The demo runs Nginx on private EC2 instances across two Availability Zones in `u
 
 ## Solution architecture
 
-![Project 1 AWS solution architecture](docs/architecture.svg)
+![Project 1 AWS solution architecture](docs/architecture.png)
 
 ## Deployment and verification
 
