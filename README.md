@@ -2,42 +2,30 @@
 
 ## Scalable Web Application with ALB and Auto Scaling
 
-This project runs an EC2-backed demo in an existing two-AZ VPC in `us-east-1`. The Application Load Balancer routes HTTP requests to an EC2 Auto Scaling group, and a Multi-AZ PostgreSQL instance provides the database tier.
+The demo runs Nginx on private EC2 instances across two Availability Zones in `us-east-1`. CloudFront serves the public HTTPS page and uses an internet-facing Application Load Balancer as its origin. The ALB routes HTTP requests to the EC2 Auto Scaling group. A private Multi-AZ PostgreSQL instance provides the database tier.
 
 ## Solution architecture
 
 ![Project 1 AWS solution architecture](docs/architecture.svg)
 
-The diagram combines verified infrastructure and the remaining design. Dashed paths require end-to-end validation. Service icons are from the [AWS Architecture Icons package](https://aws.amazon.com/architecture/icons/).
+## Deployment and verification
+
+| Component | Configuration and result |
+| --- | --- |
+| VPC | Public subnets route through the internet gateway. Private application subnets use NAT gateways in their own AZs. Private database subnets have no internet default route. Security groups limit app ingress to the ALB and PostgreSQL ingress to the app tier. The six subnets use the default network ACL. |
+| ALB | `project1-alb` forwards HTTP port 80 to `project1-tg`. The target group checks `/health` and the two baseline targets run in `us-east-1a` and `us-east-1b`. |
+| EC2 Auto Scaling | `project1-asg` uses launch template `project1-ltemplate`, version 4, with minimum and desired capacity 2 and maximum 4. Target tracking is set to 50% average CPU. The enabled step policy adds one instance above 80% CPU for five minutes. Synthetic load took the group from two to four healthy targets. Desired capacity was restored to two. |
+| AWS WAF | The regional web ACL `project1-alb-waf` is attached to the ALB. It uses AWS managed Common, Known Bad Inputs, and SQL Injection rule groups. The demo remained available after association. |
+| CloudFront | Viewer HTTP redirects to HTTPS. The `*.png` behavior uses the managed `CachingOptimized` policy. Requests for `/nginx-logo.png` showed a cache miss followed by a cache hit. |
+| Route 53 | `demo.project1.test` resolves in the project VPC through a private A alias to the ALB. A separate Route 53 health check on the ALB `/health` endpoint passed. |
+| Systems Manager | Session Manager provided access to private EC2 and forwarded PostgreSQL traffic through a private application instance. |
+| RDS | Private Multi-AZ PostgreSQL instance `project1-rds` failed over from `us-east-1a` to `us-east-1b`. Private EC2 reconnected over TLS. An authenticated PostgreSQL session through Systems Manager returned one sample row. |
+| CloudWatch and SNS | `project1-observability` shows ALB, EC2, Auto Scaling, and RDS metrics. `project1-unhealthy-targets` sends to `project1-alerts`. A synthetic alarm reached a temporary private queue through SNS. The queue was removed after the test. |
+
+### Database demo scope
+
+The public web page serves static content. The PostgreSQL sample query ran through Systems Manager in a separate authenticated session.
 
 ## Live demo
 
 [Project 1 via CloudFront](https://dy7071r3i4br.cloudfront.net/)
-
-## Deployment evidence
-
-| Component | Observed result |
-| --- | --- |
-| Application Load Balancer | `project1-alb` is active and internet-facing. Listener HTTP/80 forwards to `project1-tg`. |
-| Target group | Two healthy targets on port 80, one in `us-east-1a` and one in `us-east-1b`. |
-| EC2 Auto Scaling | `project1-asg` reports 2/2 healthy at desired capacity. Minimum 2, desired 2, maximum 4. Launch template `project1-ltemplate`, version 4. |
-| PostgreSQL | `project1-rds` reports Available with Multi-AZ enabled. The primary was in `us-east-1a`. Application database queries and failover still require validation. |
-| CloudFront | The Free-plan distribution uses the existing ALB over HTTP, redirects viewers to HTTPS, and uses `UseOriginCacheControlHeaders` for the default behavior. An HTTPS request from the application subnet returned HTTP 200 and the demo page. Static-asset cache hits remain to be verified. |
-| AWS WAF | CloudFront reports core protections enabled. The direct ALB endpoint remains a separate path. The rubric’s regional ALB WAF association and rule effectiveness remain to be verified. |
-| Systems Manager | Opened a Session Manager shell on a private EC2 instance and reached the RDS endpoint on TCP 5432. Authentication and a SQL query remain to be verified. |
-| Route 53 | The account had zero hosted zones. A domain and hosted zone are needed for the rubric’s public ALB alias and DNS health checks. |
-| HTTP smoke test | A browser request to the ALB root rendered the Project 1 page with an EC2 server identifier. |
-
-## Console deployment and validation
-
-1. In **VPC**, check that each public subnet routes to the internet gateway, each private application subnet uses its same-AZ NAT gateway, and the private database subnet routes remain isolated. Review network ACL rules and return traffic before applying restrictions.
-2. In **EC2**, confirm that the ALB listens on the expected port, the target group health path succeeds, and the launch template uses the private application security group and the Systems Manager instance profile. Confirm the scaling policies in the Auto Scaling group.
-3. In **RDS**, verify the DB subnet group, private accessibility, and PostgreSQL ingress from the application security group. From an application node, verify a TLS database connection and run `SELECT 1;` with an authorized test user.
-4. In **CloudFront**, use the ALB as the origin. Redirect viewers to HTTPS. Cache an explicit static path and keep dynamic application content uncached. Request the same static object twice to verify an edge cache hit.
-5. In **AWS WAF**, verify the managed application protection rules and the associated resource. Check normal traffic and confirm rule behavior through WAF metrics.
-6. In **Route 53**, use an authorized hosted zone to create the rubric's alias to the ALB and validate DNS and health reporting. Use a distinct origin name if it is later used for CloudFront origin TLS.
-7. In **Systems Manager**, open a Session Manager session to a private application instance and verify that no inbound SSH rule is needed.
-8. In **CloudWatch** and **SNS**, confirm the project alarms and dashboard. Confirm the notification subscription, then verify alarm delivery with a controlled test.
-9. Validate scale-out and recovery in the project environment and record the pre- and post-test desired capacity and healthy target count. Record an RDS failover test only after the endpoint reconnects successfully.
-# aws-saa-graduation-project-1
-AWS SAA Graduation Project 1 — scalable web application on EC2 with ALB, Auto Scaling, and Multi-AZ RDS.
